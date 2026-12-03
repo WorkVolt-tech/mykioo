@@ -143,6 +143,8 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
  }
  async function save(e){
   e.preventDefault();if(saving)return;
+  const withoutEmail=e.nativeEvent?.submitter?.value==='no-email';
+  if(withoutEmail&&(form.request_id||!clients.some(m=>m.email?.trim().toLowerCase()===customerEmail.trim().toLowerCase()))){setError(tr('Saving without email is available for existing customer accounts and manual subscriptions.','L’enregistrement sans courriel est disponible pour les comptes clients existants et les abonnements manuels.'));return;}
   if(form.request_id&&pendingCancellationIds.has(form.request_id)&&
     !await mykiooConfirm(tr('A member has requested cancellation approval. Completing this subscription will deny the cancellation and activate or extend service. Statutory refund rights remain unaffected. Continue?','Un membre a demandé une approbation d’annulation. Finaliser cet abonnement refusera l’annulation et activera ou prolongera le service. Les droits légaux au remboursement restent applicables. Continuer ?')))return;
   setSaving(true);setError('');setNotice('');
@@ -177,7 +179,7 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
      setForm(previous=>({...previous,member_id:resolvedMemberId}));
     }
    }
-   const payload={action:'save',...form,notify_member:Boolean(form.id&&!form.request_id),generate_trial:trialEditor&&!form.service_username&&!form.service_password,member_id:resolvedMemberId,contract_days:form.contract_days||null,
+   const payload={action:'save',...form,notify_member:!withoutEmail&&!form.request_id,generate_trial:trialEditor&&!form.service_username&&!form.service_password,member_id:resolvedMemberId,contract_days:form.contract_days||null,
     starts_at:form.starts_at||null,expires_at:form.expires_at||null};
    const response=await fetch('https://porpqvphytecuidomcgy.supabase.co/functions/v1/mykioo-subscriptions',{
     method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,
@@ -189,6 +191,7 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
    setNotice(invitationSent?
     tr('Subscription saved. MYKIOO issued the new customer a site invitation. The account must be approved before access is granted.','Abonnement enregistré. MYKIOO a envoyé une invitation au nouveau client. Le compte doit être approuvé avant l’accès.'):
     trialEditor?tr('Free trial activated for 24 hours. Disable the external service when it expires.','Essai gratuit activé pour 24 heures. Désactivez le service externe à son expiration.'):tr('Subscription saved for this customer.','Abonnement enregistré pour ce client.'));
+   if(withoutEmail)setNotice(current=>current+' '+tr('No login email was sent.','Aucun courriel contenant les identifiants n’a été envoyé.'));
    if(result.notification)setNotice(current=>current+' '+(result.notification==='queued'?
     tr('Login details (username, password and server URL) are queued for email delivery.','Les identifiants (nom d’utilisateur, mot de passe et adresse du serveur) sont en attente d’envoi par courriel.'):
     result.notification==='accepted'?
@@ -308,7 +311,7 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
     <label>{tr('Expiry date — automatically calculated; editable','Date d’expiration — calculée automatiquement, modifiable')}<input type="date" value={form.expires_at} disabled={trialEditor} onChange={e=>update('expires_at',e.target.value)}/></label>
     <p className="mykioo-sub-note">{tr('Passwords are encrypted on the server. Members must verify their email before viewing them. Encryption must first be configured in Supabase.','Les mots de passe sont chiffrés sur le serveur. Les membres doivent vérifier leur adresse courriel avant de les afficher. Le chiffrement doit d’abord être configuré dans Supabase.')}</p>
     {form.id&&<SubscriptionEmailStatus subscriptionId={form.id} language={language}/>}
-    <div className="mykioo-sub-actions"><button type="submit" disabled={saving||!customerEmail.trim()} className="admin-action primary">{saving?tr('Saving…','Enregistrement…'):trialEditor?tr('Activate 24-hour free trial','Activer l’essai gratuit de 24 heures'):form.request_id?tr('Complete & email details','Terminer et envoyer les accès'):(form.id||form.status==='active')?tr('Save & send email','Enregistrer et envoyer le courriel'):tr('Save subscription','Enregistrer l’abonnement')}</button>
+    <div className="mykioo-sub-actions">{!form.request_id&&clients.some(m=>m.email?.trim().toLowerCase()===customerEmail.trim().toLowerCase())&&<button type="submit" name="save_mode" value="no-email" disabled={saving||!customerEmail.trim()} className="admin-action">{saving?tr("Saving…","Enregistrement…"):tr("Save without email","Enregistrer sans courriel")}</button>}<button type="submit" name="save_mode" value="send-email" disabled={saving||!customerEmail.trim()} className="admin-action primary">{saving?tr('Saving…','Enregistrement…'):trialEditor?tr('Activate 24-hour free trial','Activer l’essai gratuit de 24 heures'):form.request_id?tr('Complete & email details','Terminer et envoyer les accès'):(form.id||form.status==='active')?tr('Save & send email','Enregistrer et envoyer le courriel'):tr('Save subscription','Enregistrer l’abonnement')}</button>
      {form.id&&!form.request_id&&subscriptions.some(sub=>sub.id===form.id&&sub.status==='active'&&sub.has_password)&&<button className="admin-action" type="button" disabled={saving||Boolean(resendingId)} onClick={()=>resendLoginDetails(subscriptions.find(sub=>sub.id===form.id))}>{resendingId===form.id?tr('Sending login email…','Envoi des identifiants…'):tr('Resend login details','Renvoyer les identifiants')}</button>}
      {(form.id||form.request_id)&&<button className="admin-action" type="button" onClick={()=>{setForm(newForm());setCustomerEmail('');setCreatedInvite(null);setError('')}}>{tr("Cancel editing","Annuler")}</button>}
     </div>
