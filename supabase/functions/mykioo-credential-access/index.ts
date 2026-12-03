@@ -35,16 +35,33 @@ Deno.serve(async (req) => {
   if(!user.email||!user.email_confirmed_at)return reply({error:"A verified account email is required."},403);
   const {data:member,error:memberError}=await db.from("mykioo_members")
    .select("user_id,status,role,display_name,email").eq("user_id",user.id).maybeSingle();
-  if(memberError||member?.role!=="member"||member.status!=="approved"||member.email.toLowerCase()!==user.email.toLowerCase())
+  const isOwner=member?.role==="owner"&&user.app_metadata?.mykioo_role==="owner";
+  if(memberError||!member||(!isOwner&&member.role!=="member")||member.status!=="approved"||member.email?.toLowerCase()!==user.email.toLowerCase())
    return reply({error:"Approved membership required"},403);
   const input=await req.json().catch(()=>null);
   if(!input||!validId(input.subscription_id))return reply({error:"Invalid subscription"},400);
-  const {data:sub,error:subError}=await db.from("mykioo_subscriptions")
-   .select("id,member_id,has_password,service_name").eq("id",input.subscription_id).eq("member_id",user.id).maybeSingle();
+  const ownerReveal=input.action==="owner_reveal";
+  if(ownerReveal&&!isOwner)return reply({error:"Owner access required."},403);
+  if(isOwner&&!ownerReveal)return reply({error:"Use owner password reveal."},400);
+  let query=db.from("mykioo_subscriptions").select("id,member_id,has_password,service_name").eq("id",input.subscription_id);
+  if(!ownerReveal)query=query.eq("member_id",user.id);
+  const {data:sub,error:subError}=await query.maybeSingle();
   if(subError||!sub)return reply({error:"Subscription not found"},404);
   if(!sub.has_password)return reply({error:"No service password is stored for this subscription."},404);
   const aesKey=await key();
   if(!aesKey)return reply({error:"Secure credential service is not configured."},503);
+  if(ownerReveal){
+   const {data:credential,error:credError}=await db.from("mykioo_subscription_credentials").select("iv,cipher_text").eq("subscription_id",sub.id).maybeSingle();
+   if(credError||!credential)return reply({error:"Password unavailable."},404);
+   let password:string;
+   try{
+    const decrypted=await crypto.subtle.decrypt({name:"AES-GCM",iv:fromB64(credential.iv),additionalData:new TextEncoder().encode(sub.id)},aesKey,fromB64(credential.cipher_text));
+    password=new TextDecoder().decode(decrypted);
+   }catch{return reply({error:"Unable to decrypt this password. Contact support."},500)}
+   const {error:auditError}=await db.from("mykioo_audit_logs").insert({actor_id:user.id,action:"subscription_password_revealed",entity_type:"subscription",entity_id:sub.id,details:{verified_by:"owner_session"}});
+   if(auditError)return reply({error:"Unable to record secure access."},503);
+   return reply({ok:true,password});
+  }
   const now=Date.now();
   if(input.action==="request_code"){
    const mailerKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
