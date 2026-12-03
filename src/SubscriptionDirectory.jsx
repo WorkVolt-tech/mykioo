@@ -120,6 +120,7 @@ export default function SubscriptionDirectory({
        {sub.contract_days&&<div className="mykioo-directory-detail"><span>{tr('Contract duration','Durée du contrat')}</span><strong>{sub.contract_days===1?tr('24 hours · Free trial','24 heures · Essai gratuit'):sub.contract_days+' '+tr('days','jours')}</strong></div>}
        {owner?<>
         <div className="mykioo-directory-detail"><span>{tr('Saved password','Mot de passe enregistré')}</span><strong>{sub.has_password?tr('Yes','Oui'):tr('No','Non')}</strong></div>
+        <PasswordReveal key={sub.id} subscription={sub} language={language} owner/>
         {onEdit&&<button className="mykioo-directory-edit" type="button" onClick={()=>onEdit(sub)}>{tr('Edit subscription','Modifier l’abonnement')}</button>}
        </>:<PasswordReveal subscription={sub} language={language}/>}
       </div>}
