@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {mykiooConfirm} from './MykiooDialog.jsx';
 import {supabase} from './supabase';
 import SubscriptionDirectory from './SubscriptionDirectory';
+import PasswordReveal from './PasswordReveal';
 import SubscriptionEmailStatus from './SubscriptionEmailStatus';
 import './CountryPackPicker.css';
 
@@ -280,10 +281,11 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
     <label>{tr('Service host URL','Adresse du serveur')}<input type="url" value={form.service_host||''} onChange={e=>update('service_host',e.target.value)} placeholder={tr('Filled automatically for panel trials','Rempli automatiquement pour les essais du panneau')}/></label>
     <label>{tr('EPG URL (TV guide)','Lien EPG (guide TV)')}<input type="url" maxLength={4096} value={form.epg_url||''} onChange={e=>update('epg_url',e.target.value)} placeholder="https://example.com/xmltv.php?username=…&password=…"/><small>{tr('Included in completion and login-details emails when provided.','Inclus dans les courriels de confirmation et d’identifiants lorsqu’il est renseigné.')}</small></label>
     <label>{tr('Service login username','Identifiant du service')}<input required={Boolean(form.request_id&&!form.id&&!trialEditor)} maxLength={160} autoComplete="off" value={form.service_username} onChange={e=>update('service_username',e.target.value)} placeholder={tr('Username / login ID','Nom d’utilisateur / identifiant')}/></label>
+    {form.id&&subscriptions.some(sub=>sub.id===form.id&&sub.has_password)&&<PasswordReveal key={form.id} subscription={subscriptions.find(sub=>sub.id===form.id)} language={language} owner/>}
     <label>{form.id?tr('Replace service password (leave blank to keep)','Remplacer le mot de passe du service (laisser vide pour conserver)'):tr('Service password','Mot de passe du service')}
       <input id="mykioo-service-password" type={showPassword?'text':'password'} required={Boolean(form.request_id&&!form.id&&!trialEditor)} autoComplete="new-password" maxLength={256} value={form.service_password} onChange={e=>update('service_password',e.target.value)}
        placeholder={form.id?tr('Leave blank to keep the saved password','Laisser vide pour conserver le mot de passe enregistré'):tr('Encrypted when saved','Chiffré lors de l’enregistrement')}/>
-      <button type="button" aria-controls="mykioo-service-password" aria-pressed={showPassword} onClick={()=>setShowPassword(value=>!value)}>{showPassword?tr('Hide password','Masquer le mot de passe'):tr('Show password','Afficher le mot de passe')}</button>
+      <button type="button" aria-controls="mykioo-service-password" aria-pressed={showPassword} onClick={()=>setShowPassword(value=>!value)}>{showPassword?tr('Hide typed password','Masquer le mot de passe saisi'):tr('Show typed password','Afficher le mot de passe saisi')}</button>
      </label>
     <label>{tr('Provider reference (optional)','Référence du fournisseur (facultatif)')}<input maxLength={160} value={form.supplier_reference} onChange={e=>update('supplier_reference',e.target.value)}/></label>
     <label>{tr('Status','Statut')}<select value={form.status} disabled={trialEditor} onChange={e=>update('status',e.target.value)}>
