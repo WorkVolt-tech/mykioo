@@ -375,7 +375,7 @@ Deno.serve(async (req) => {
     entity_type:"subscription",entity_id:record.id,details:{member_id,service_name,status}});
    // Request completion emails are queued by the database. Manual saves send here.
    const sendUpdate=Boolean(id)&&data.notify_member===true;
-   const sendNew=!id&&status==="active"&&Boolean(service_username)&&Boolean(password);
+   const sendNew=!id&&data.notify_member!==false&&status==="active"&&Boolean(service_username)&&Boolean(password);
    const notification=sendUpdate||sendNew
     ?await emailCredentials(db,record.id,member_id,sendUpdate):null;
    return response({ok:true,subscription:record,...(notification?{notification}:{})});
