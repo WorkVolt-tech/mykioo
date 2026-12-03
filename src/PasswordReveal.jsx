@@ -3,7 +3,7 @@ import {supabase} from './supabase';
 
 const endpoint='https://porpqvphytecuidomcgy.supabase.co/functions/v1/mykioo-credential-access';
 const PASSWORD_VISIBLE_MS=10*60*1000;
-export default function PasswordReveal({subscription,language='en'}){
+export default function PasswordReveal({subscription,language='en',owner=false}){
  const fr=language==='fr',tr=(en,french)=>fr?french:en;
  const [phase,setPhase]=useState('hidden'),[challenge,setChallenge]=useState(''),[code,setCode]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[seconds,setSeconds]=useState(0),[revealDeadline,setRevealDeadline]=useState(null);
  useEffect(()=>{
@@ -40,7 +40,8 @@ export default function PasswordReveal({subscription,language='en'}){
  async function sendCode(){
   if(busy)return;setBusy(true);setError('');setPassword('');
   try{
-   const result=await request('request_code');
+   const result=await request(owner?'owner_reveal':'request_code');
+   if(owner){setPassword(result.password);setRevealDeadline(Date.now()+PASSWORD_VISIBLE_MS);setSeconds(PASSWORD_VISIBLE_MS/1000);setPhase('shown');return;}
    setChallenge(result.challenge_id);setCode('');setPhase('code');setSeconds(result.expires_in_seconds||600);
   }catch(err){setError(err.message)}
   finally{setBusy(false)}
@@ -57,7 +58,7 @@ export default function PasswordReveal({subscription,language='en'}){
  if(!subscription.has_password)return null;
  return <section className="mykioo-password-reveal">
   {phase==='hidden'&&<button type="button" className="mykioo-reveal-button" disabled={busy} onClick={sendCode}>
-    {busy?tr('Sending verification…','Envoi de la vérification…'):tr('Verify email to reveal password','Vérifier mon courriel pour afficher le mot de passe')}</button>}
+    {busy?tr('Please wait…','Veuillez patienter…'):owner?tr('Show saved password','Afficher le mot de passe enregistré'):tr('Verify email to reveal password','Vérifier mon courriel pour afficher le mot de passe')}</button>}
   {phase==='code'&&<form onSubmit={confirm} className="mykioo-reveal-form">
     <p>{tr('A 6-digit security code was sent to your registered email. It expires in 10 minutes.','Un code de sécurité à 6 chiffres a été envoyé à votre adresse courriel. Il expire dans 10 minutes.')}</p>
     <label htmlFor={'mykioo-otp-'+subscription.id}>{tr('Verification code','Code de vérification')}</label>
