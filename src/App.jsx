@@ -273,6 +273,18 @@ function Holding({user,member,logout,language='en',onProfileSaved}) {
  const setupDone=Boolean(member?.display_name?.trim());
  const needsSetup=(pending||member?.status==='approved')&&!setupDone;
  const [password,setPassword]=useState('');
+ const [passwordReady,setPasswordReady]=useState(false);
+ const [checkingPassword,setCheckingPassword]=useState(true);
+ useEffect(()=>{
+  let active=true;
+  if(!needsSetup){setCheckingPassword(false);return;}
+  setCheckingPassword(true);
+  // Only affects onboarding UI, never membership authorization. A password sign-in proves the member already chose a password.
+  supabase.auth.mfa.getAuthenticatorAssuranceLevel().then(({data,error})=>{
+   if(active&&!error&&data?.currentAuthenticationMethods?.some(method=>method==='password'||method?.method==='password'))setPasswordReady(true);
+  }).catch(()=>{}).finally(()=>{if(active)setCheckingPassword(false)});
+  return()=>{active=false};
+ },[user.id,needsSetup]);
  const [passwordConfirmation,setPasswordConfirmation]=useState('');
  const [displayName,setDisplayName]=useState(member?.display_name||'');
  const [message,setMessage]=useState('');
@@ -282,13 +294,13 @@ function Holding({user,member,logout,language='en',onProfileSaved}) {
  useEffect(()=>{if(member?.display_name)setDisplayName(member.display_name)},[member?.display_name]);
  async function saveSetup(e){
   e.preventDefault();
-  if(working)return;
+  if(working||checkingPassword)return;
   setMessage('');setSessionExpired(false);
   const name=displayName.trim().replace(/\s+/g,' ');
   if(name.length<2||name.length>40){setMessage(tr('Choose a name between 2 and 40 characters.','Choisissez un nom de 2 à 40 caractères.'));return}
   if(password && password.length<8){setMessage(tr('Your password must contain at least 8 characters.','Votre mot de passe doit contenir au moins 8 caractères.'));return}
   if(password!==passwordConfirmation){setMessage(tr('The passwords do not match.','Les mots de passe ne correspondent pas.'));return}
-  if(!password&&!member?.display_name){setMessage(tr('Please enter a password to finish account setup.','Veuillez créer un mot de passe pour terminer votre inscription.'));return}
+  if(!password&&!passwordReady){setMessage(tr('Please enter a password to finish account setup.','Veuillez créer un mot de passe pour terminer votre inscription.'));return}
   setWorking(true);
   try{
     // A cached session is not proof that the Auth user still exists.
@@ -309,6 +321,7 @@ function Holding({user,member,logout,language='en',onProfileSaved}) {
         if(/jwt|token|expired|session|sub claim|user.*not exist/i.test(passwordError.message||''))setSessionExpired(true);
         throw passwordError;
       }
+      setPasswordReady(true);
       setPassword('');setPasswordConfirmation('');
     }
     const {data:latestSession,error:latestSessionError}=await supabase.auth.getSession();
@@ -328,7 +341,7 @@ function Holding({user,member,logout,language='en',onProfileSaved}) {
     }
     onProfileSaved?.(result.display_name);
     setComplete(true);
-    setMessage(tr('Your details are saved. You will enter MYKIOO automatically once approved.','Vos informations sont enregistrées. Vous accéderez automatiquement à MYKIOO après approbation.'));
+    setMessage(pending?tr('Your details are saved. You will enter MYKIOO automatically once approved.','Vos informations sont enregistrées. Vous accéderez automatiquement à MYKIOO après approbation.'):tr('Your account details are saved.','Vos informations sont enregistrées.'));
   }catch(err){
     setMessage(err.message||tr('Unable to save your account details.','Impossible d’enregistrer les informations du compte.'));
   }finally{setWorking(false)}
@@ -337,20 +350,21 @@ function Holding({user,member,logout,language='en',onProfileSaved}) {
   <div className="hold-icon">{pending?<Clock3 size={34}/>:<LockKeyhole size={34}/>}</div>
   <div className="eyebrow">{tr('MYKIOO MEMBERSHIP','ADHÉSION MYKIOO')}</div>
   <h1>{needsSetup?tr('Complete your invitation','Complétez votre invitation'):pending?tr('Awaiting approval','En attente d’approbation'):tr('Access restricted','Accès restreint')}</h1>
-  <p>{needsSetup?(pending?
+  <p>{needsSetup?(passwordReady?(pending?tr('Your password is already set. Choose your name, then wait for owner approval.','Votre mot de passe est déjà enregistré. Choisissez votre nom, puis attendez l’approbation du propriétaire.'):tr('Your password is already set. Choose your name to enter MYKIOO.','Votre mot de passe est déjà enregistré. Choisissez votre nom pour accéder à MYKIOO.')):pending?
   tr('Choose your name and password. Once saved, your membership will wait for owner approval.','Choisissez votre nom et votre mot de passe. Après l’enregistrement, votre adhésion sera en attente de l’approbation du propriétaire.'):
   tr('Your membership is approved. Choose your name and password to enter MYKIOO.','Votre adhésion est approuvée. Choisissez votre nom et votre mot de passe pour accéder à MYKIOO.')):pending?
   tr('Your account setup is complete. The owner must approve your membership before you can enter the private dashboard.','Votre compte est créé. Le propriétaire doit approuver votre adhésion avant que vous puissiez accéder à votre espace privé.'):
   tr('Your account currently does not have permission to enter the member space. Please contact the administrator.','Votre compte n’a pas actuellement accès à l’espace membre. Veuillez communiquer avec l’administrateur.')}</p>
   {needsSetup&&<div className="hold-user"><Mail size={17}/>{user.email}</div>}
-  {needsSetup&&<form className="pending-password mykioo-setup-form" onSubmit={saveSetup}>
+  {needsSetup&&checkingPassword&&<p role="status">{tr("Checking your account setup…","Vérification de votre compte…")}</p>}
+  {needsSetup&&!checkingPassword&&<form className="pending-password mykioo-setup-form" onSubmit={saveSetup}>
    <label htmlFor="member-display-name">{tr('What should we call you?','Comment pouvons-nous vous appeler ?')}</label>
    <p className="member-name-hint">{tr('It does not have to be your real name. Choose a nickname or any name you would like us to use.','Il n’est pas nécessaire d’utiliser votre vrai nom. Choisissez un surnom ou le nom par lequel vous souhaitez être appelé(e).')}</p>
    <input id="member-display-name" type="text" value={displayName} onChange={e=>{setDisplayName(e.target.value);setComplete(false)}} placeholder={tr('Your preferred name or nickname','Votre nom ou surnom préféré')} maxLength={40} minLength={2} autoComplete="nickname" disabled={working} required/>
-   <label htmlFor="pending-password">{tr(member?.display_name?'Change your password (optional)':'Create your member password',member?.display_name?'Modifier votre mot de passe (facultatif)':'Créer votre mot de passe')}</label>
-   <input id="pending-password" type="password" value={password} onChange={e=>{setPassword(e.target.value);setComplete(false)}} autoComplete="new-password" placeholder={tr(member?.display_name?'Leave blank to keep your current password':'At least 8 characters',member?.display_name?'Laissez vide pour conserver votre mot de passe':'Au moins 8 caractères')} minLength={8} disabled={working} required={!member?.display_name}/>
+   {!passwordReady&&<><label htmlFor="pending-password">{tr(member?.display_name?'Change your password (optional)':'Create your member password',member?.display_name?'Modifier votre mot de passe (facultatif)':'Créer votre mot de passe')}</label>
+   <input id="pending-password" type="password" value={password} onChange={e=>{setPassword(e.target.value);setComplete(false)}} autoComplete="new-password" placeholder={tr(member?.display_name?'Leave blank to keep your current password':'At least 8 characters',member?.display_name?'Laissez vide pour conserver votre mot de passe':'Au moins 8 caractères')} minLength={8} disabled={working} required={!passwordReady}/>
    <label htmlFor="pending-password-confirmation">{tr('Confirm your password','Confirmez votre mot de passe')}</label>
-   <input id="pending-password-confirmation" type="password" value={passwordConfirmation} onChange={e=>{setPasswordConfirmation(e.target.value);setComplete(false)}} autoComplete="new-password" placeholder={tr('Repeat your password','Répétez votre mot de passe')} minLength={8} disabled={working} required={!member?.display_name||Boolean(password)}/>
+   <input id="pending-password-confirmation" type="password" value={passwordConfirmation} onChange={e=>{setPasswordConfirmation(e.target.value);setComplete(false)}} autoComplete="new-password" placeholder={tr('Repeat your password','Répétez votre mot de passe')} minLength={8} disabled={working} required={!passwordReady||Boolean(password)}/></>}
    {message&&<p role={sessionExpired?'alert':'status'} className={sessionExpired?'mykioo-setup-error':'member-field-message'}>{message}</p>}
    {sessionExpired?<button type="button" className="outline-button" onClick={logout}>{tr('Sign out and sign in again','Se déconnecter et se reconnecter')}</button>:<button type="submit" className="outline-button" disabled={working||complete}>{working?tr('Saving…','Enregistrement…'):complete?tr('Details saved','Informations enregistrées'):tr('Save my account details','Enregistrer mes informations')}</button>}
   </form>}
@@ -491,4 +505,4 @@ if(passwordRecovery&&user)return <div className="mykioo-recovery-screen"><Brand/
 </div>;
 if(!user)return <Login onLogin={()=>{}} language={language} onLanguageChange={changeLanguage} recoveryComplete={recoveryComplete}/>;if(error)return <div className="holding"><Brand/><div className="hold-card"><AlertCircle size={32}/><h2>Temporarily unavailable</h2><p>{error}</p><button className="outline-button" onClick={logout}>Sign out</button></div></div>;if(member?.status==='approved' && member.role==='owner')return <AdminDashboard user={user} logout={logout} language={language} onLanguageChange={changeLanguage} logo={LOGO_WEBP} fallbackLogo={LOGO_FALLBACK}/>;if(member?.status==='approved'&&agentAccess.loading)return <div className="loading"><Brand/><span>Checking agent access…</span></div>;
 if(member?.status==='approved'&&agentAccess.assignment)return <AgentCustomerDashboard user={user} logout={logout} language={language} onLanguageChange={changeLanguage}/>;
-if(member?.status==='approved'&&(member.role!=='member'||member.display_name?.trim()))return <Shell user={user} member={member} subscriptions={subscriptions} logout={logout} language={language} onLanguageChange={changeLanguage} onNameSaved={name=>setMember(current=>({...current,display_name:name}))} agent={agentAccess.agent}/>;return <Holding user={user} member={member} logout={logout} language={language} onLanguageChange={changeLanguage} onProfileSaved={name=>setMember(current=>current?{...current,display_name:name}:current)}/>}
+if(member?.status==='approved'&&(member.role!=='member'||member.display_name?.trim()))return <Shell user={user} member={member} subscriptions={subscriptions} logout={logout} language={language} onLanguageChange={changeLanguage} onNameSaved={name=>setMember(current=>({...current,display_name:name}))} agent={agentAccess.agent}/>;return <Holding key={user.id} user={user} member={member} logout={logout} language={language} onLanguageChange={changeLanguage} onProfileSaved={name=>setMember(current=>current?{...current,display_name:name}:current)}/>}
