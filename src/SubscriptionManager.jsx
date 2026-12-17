@@ -19,12 +19,15 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
  const [requestFilter,setRequestFilter]=useState('open');
  const [lastSavedId,setLastSavedId]=useState('');
  const [showPassword,setShowPassword]=useState(false);
- const [paidRequests,setPaidRequests]=useState(new Set());
+ const [paidRequests,setPaidRequests]=useState(new Set()),[refundedRequests,setRefundedRequests]=useState(new Set());
  useEffect(()=>{
   let active=true;
   const refresh=async()=>{
-   const {data,error}=await supabase.from('mykioo_billing_invoices').select('request_id,state').eq('state','paid').limit(500);
-   if(active&&!error)setPaidRequests(new Set((data||[]).map(i=>i.request_id)));
+   const {data,error}=await supabase.from('mykioo_billing_invoices').select('request_id,state').in('state',['paid','refunded']).limit(500);
+   if(active&&!error){
+    setPaidRequests(new Set((data||[]).filter(i=>i.state==='paid').map(i=>i.request_id)));
+    setRefundedRequests(new Set((data||[]).filter(i=>i.state==='refunded').map(i=>i.request_id)));
+   }
   };
   refresh();const timer=setInterval(refresh,30000);
   return()=>{active=false;clearInterval(timer)};
@@ -231,7 +234,7 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
       </p>}
       {r.request_type==='trial'&&<span className="mykioo-payment-ready verified">{tr('Free trial — no payment required; awaiting approval and activation','Essai gratuit — aucun paiement; approbation et activation nécessaires')}</span>}
        {r.preferred_payment_method&&<span className={'mykioo-payment-ready '+(paidRequests.has(r.id)?'verified':'pending')}>
-       {paidRequests.has(r.id)?tr('Payment verified — ready to complete','Paiement vérifié — prêt à finaliser'):tr('Awaiting verified payment','En attente de vérification du paiement')}
+       {refundedRequests.has(r.id)?tr('Refund recorded — submit a corrected request','Remboursement enregistré — soumettez une demande corrigée'):paidRequests.has(r.id)?tr('Payment verified — ready to complete','Paiement vérifié — prêt à finaliser'):tr('Awaiting verified payment','En attente de vérification du paiement')}
       </span>}
       <small>{new Date(r.created_at).toLocaleDateString(fr?'fr-CA':'en-CA')}</small></div>
        <span className="mykioo-ticket-status">{status||r.status}</span>
