@@ -179,6 +179,7 @@ Deno.serve(async (req) => {
    }
    if(requestId&&!uuid(requestId))return response({error:"Invalid request ID"},400);
    let pendingRequest=null;
+   let paymentInvoice=null;
    if(requestId){
     const {data:requested,error:requestError}=await db.from("mykioo_subscription_requests")
       .select("id,member_id,status,request_type,renewal_subscription_id,contract_days,device_count,preferred_payment_method").eq("id",requestId).maybeSingle();
@@ -192,11 +193,13 @@ Deno.serve(async (req) => {
       return response({error:"Free trials must be activated for one device and exactly 24 hours, without payment."},409);
     if(requested.preferred_payment_method){
      const {data:paidInvoice,error:paymentError}=await db.from("mykioo_billing_invoices")
-       .select("id").eq("request_id",requestId).eq("member_id",member_id).eq("state","paid").maybeSingle();
+       .select("id,state,amount_due,currency,refund_amount").eq("request_id",requestId).eq("member_id",member_id)
+       .in("state",["paid","partially_refunded"]).maybeSingle();
      if(paymentError)return response({error:"Unable to verify the invoice. Try again."},503);
      if(!paidInvoice)return response({error:"Payment must be verified in Billing before completing this request."},409);
-     if(Number(data.contract_days)!==Number(requested.contract_days))
-       return response({error:"The selected duration must match the paid request."},409);
+     paymentInvoice=paidInvoice;
+     if(paidInvoice.state==="paid"&&Number(data.contract_days)!==Number(requested.contract_days))
+       return response({error:"The selected duration must match the paid request unless a partial refund/price adjustment is recorded first."},409);
     }
     if(requested.request_type==="renewal"&&requested.renewal_subscription_id!==id)
       return response({error:"Renewal must update its existing subscription."},409);
@@ -257,8 +260,23 @@ Deno.serve(async (req) => {
    const device_count=Number(data.device_count??pendingRequest?.device_count??1);
    if(!Number.isInteger(device_count)||device_count<1||device_count>5)
      return response({error:"Choose between 1 and 5 devices."},400);
-   if(pendingRequest?.preferred_payment_method&&device_count!==Number(pendingRequest.device_count))
-     return response({error:"Device count must match the paid request."},409);
+   if(pendingRequest?.preferred_payment_method&&paymentInvoice?.state==="paid"&&device_count!==Number(pendingRequest.device_count))
+     return response({error:"Device count must match the paid request unless a partial refund/price adjustment is recorded first."},409);
+   if(pendingRequest?.preferred_payment_method&&paymentInvoice?.state==="partially_refunded"&&
+      (device_count!==Number(pendingRequest.device_count)||contract_days!==Number(pendingRequest.contract_days))){
+     if(![365,730].includes(Number(contract_days)))return response({error:"Corrected paid packages must be 12 or 24 months."},409);
+     const {data:correctPrice,error:priceError}=await db.from("mykioo_package_prices")
+       .select("price_cad,price_usd").eq("contract_days",Number(contract_days)).eq("device_count",device_count).maybeSingle();
+     if(priceError||!correctPrice)return response({error:"Unable to verify the corrected package price."},503);
+     const originalPaid=Number(paymentInvoice.amount_due);
+     const refundAmount=Number(paymentInvoice.refund_amount||0);
+     const adjustedPaid=Number((originalPaid-refundAmount).toFixed(paymentInvoice.currency==="BTC"?8:2));
+     const expected=paymentInvoice.currency==="USD"?Number(correctPrice.price_usd):
+       paymentInvoice.currency==="CAD"?Number(correctPrice.price_cad):null;
+     if(expected===null)return response({error:"Correcting package details after a partial crypto refund requires a new order."},409);
+     if(Math.abs(adjustedPaid-expected)>0.01)
+       return response({error:"The adjusted paid total must match the corrected package price. Update the refund amount in Billing first."},409);
+   }
    if(contract_days!==null&&![1,30,90,183,365,730].includes(contract_days))return response({error:"Invalid contract duration"},400);
    const status=data.status;
    if(!service_name||service_name.length>80||service_username.length>160||supplier_reference.length>160||
