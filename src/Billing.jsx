@@ -20,6 +20,7 @@ const statusNames={
  awaiting_payment:['Awaiting payment','Paiement attendu'],
  payment_submitted:['Payment reported — verification pending','Paiement signalé — vérification en attente'],
  paid:['Payment verified','Paiement vérifié'],
+ refunded:['Refunded','Remboursé'],
  cancelled:['Invoice cancelled','Facture annulée']
 };
 const paidStatus=inv=>inv.state==='paid';
@@ -66,8 +67,9 @@ function InvoiceCard({invoice,language,onAction,busy,owner=false,memberName}){
  const [accepted,setAccepted]=useState(false),[revealed,setRevealed]=useState(false),[senderName,setSenderName]=useState(''),[reference,setReference]=useState(''),[note,setNote]=useState('');
  const [overrideAddress,setOverrideAddress]=useState(''),[manual,setManual]=useState(''),[verifyNote,setVerifyNote]=useState(''),[verifyReference,setVerifyReference]=useState('');
  const [verified,setVerified]=useState(false);
+ const [refundReference,setRefundReference]=useState(''),[refundNote,setRefundNote]=useState('');
  const [localNotice,setLocalNotice]=useState(''),[changeMethod,setChangeMethod]=useState(false),[usdQuote,setUsdQuote]=useState('');
- useEffect(()=>{setAccepted(false);setRevealed(false);setSenderName('');setReference('');setNote('');setLocalNotice('');setChangeMethod(false)},[invoice.id,invoice.method,invoice.destination]);
+ useEffect(()=>{setAccepted(false);setRevealed(false);setSenderName('');setReference('');setNote('');setRefundReference('');setRefundNote('');setLocalNotice('');setChangeMethod(false)},[invoice.id,invoice.method,invoice.destination]);
  const isReady=!!invoice.destination&&!!invoice.amount_due;
  const quoteExpired=isCrypto(invoice.method)&&invoice.quote_expires_at&&Date.now()>new Date(invoice.quote_expires_at).getTime();
  const status=statusNames[invoice.state]?.[fr?1:0]||invoice.state;
@@ -132,6 +134,7 @@ function InvoiceCard({invoice,language,onAction,busy,owner=false,memberName}){
   </form>}
   {!owner&&invoice.state==='payment_submitted'&&<div className="mykioo-billing-info"><Clock3 size={18}/>{tr('Your payment has been reported. The owner will confirm the actual deposit before fulfillment.','Votre paiement a été signalé. Le propriétaire vérifiera la réception réelle avant de fournir le service.')}</div>}
   {paidStatus(invoice)&&<div className="mykioo-billing-info paid"><CheckCircle2 size={18}/>{tr('Payment receipt — verified','Reçu de paiement — vérifié')} · {when(invoice.paid_at,fr)}. {tr('Service activation remains a separate owner action.','L’activation du service demeure une action distincte du propriétaire.')}</div>}
+  {invoice.state==='refunded'&&<div className="mykioo-billing-warning" role="status"><AlertTriangle size={20}/><div><strong>{tr('REFUNDED','REMBOURSÉ')}</strong><p>{tr('Refund recorded','Remboursement enregistré')}: {when(invoice.refunded_at,fr)}. {tr('This payment no longer authorizes fulfillment. Create a corrected subscription request if the customer needs a different package.','Ce paiement n’autorise plus la finalisation. Créez une nouvelle demande corrigée si le client a besoin d’un autre forfait.')}</p>{invoice.refund_reference&&<p><strong>{tr('Refund reference','Référence du remboursement')}:</strong> <code>{invoice.refund_reference}</code></p>}{invoice.refund_note&&<p><strong>{tr('Refund note','Note de remboursement')}:</strong> {invoice.refund_note}</p>}</div></div>}
   {invoice.state==='cancelled'&&<p className="mykioo-billing-muted">{tr('This invoice is closed. Contact support for questions.','Cette facture est fermée. Contactez le soutien pour toute question.')}</p>}
   {owner&&invoice.state==='awaiting_method'&&<p className="mykioo-billing-muted">{tr('Waiting for customer to choose Interac, Zelle, Bitcoin or SHIB.','En attente du choix du client : Interac, Zelle, Bitcoin ou SHIB.')}</p>}
   {owner&&['awaiting_instructions','awaiting_payment'].includes(invoice.state)&&invoice.method&&<form className="mykioo-billing-owner-form" onSubmit={e=>{e.preventDefault();onAction({action:'set_destination',invoice_id:invoice.id,destination:overrideAddress.trim(),...(isCrypto(invoice.method)&&manual.trim()?{manual_amount:manual.trim()}:{}),...(invoice.method==='zelle'&&usdQuote.trim()?{amount_usd:usdQuote.trim()}:{})})}}>
@@ -165,8 +168,14 @@ function InvoiceCard({invoice,language,onAction,busy,owner=false,memberName}){
      {tr('I personally verified the correct amount and recipient in my bank or Coinbase account.','J’ai personnellement vérifié le montant et le destinataire dans ma banque ou mon compte Coinbase.')}</label>
     <button type="submit" className="mykioo-billing-primary" disabled={!verified||busy}>{tr('Mark verified & paid','Marquer comme vérifié et payé')}</button>
    </form>}
+  {owner&&invoice.state==='paid'&&<form className="mykioo-billing-owner-form" onSubmit={async e=>{e.preventDefault();if(await mykiooConfirm(tr('Record this payment as refunded? Use this only AFTER the money has actually been returned. If the linked request is still pending and was never activated, MYKIOO will close that wrong request so you can create the corrected one.','Enregistrer ce paiement comme remboursé ? Utilisez cette option seulement APRÈS avoir réellement retourné l’argent. Si la demande liée est encore en attente et n’a jamais été activée, MYKIOO fermera cette mauvaise demande afin que vous puissiez créer la demande corrigée.'),{title:tr('Record issued refund','Enregistrer le remboursement effectué'),confirmText:tr('Yes, record refund','Oui, enregistrer le remboursement')}))onAction({action:'mark_refunded',invoice_id:invoice.id,refund_confirmed:true,refund_reference:refundReference.trim(),refund_note:refundNote.trim()})}}>
+    <strong>{tr('Refund already issued?','Remboursement déjà effectué ?')}</strong>
+    <label>{tr('Refund reference (optional)','Référence du remboursement (facultative)')}<input value={refundReference} maxLength={160} onChange={e=>setRefundReference(e.target.value)} placeholder={tr('Bank / PayPal / transaction reference','Référence bancaire / PayPal / transaction')}/></label>
+    <label>{tr('Refund note (optional)','Note de remboursement (facultative)')}<input value={refundNote} maxLength={500} onChange={e=>setRefundNote(e.target.value)} placeholder={tr('e.g. Customer ordered wrong duration','ex. Le client a choisi la mauvaise durée')}/></label>
+    <button type="submit" className="mykioo-billing-outline" disabled={busy}>{tr('Record refund','Enregistrer le remboursement')}</button>
+   </form>}
   {owner&&invoice.state==='payment_submitted'&&<button type="button" className="mykioo-billing-outline" disabled={busy} onClick={async()=>{if(await mykiooConfirm(tr('Return this claim for correction? No refund or charge occurs.','Retourner cette déclaration pour correction ? Aucun remboursement ni prélèvement.')))onAction({action:'reject_submission',invoice_id:invoice.id})}}>{tr('Return claim for correction','Retourner la déclaration pour correction')}</button>}
-  {owner&&!paidStatus(invoice)&&invoice.state!=='cancelled'&&<button type="button" className="mykioo-billing-outline" disabled={busy} onClick={async()=>{if(await mykiooConfirm(tr('Cancel this unpaid invoice? This does not cancel the subscription request.','Annuler cette facture impayée ? Cela n’annule pas la demande d’abonnement.')))onAction({action:'cancel_invoice',invoice_id:invoice.id})}}>{tr('Cancel unpaid invoice','Annuler la facture impayée')}</button>}
+  {owner&&!paidStatus(invoice)&&!['cancelled','refunded'].includes(invoice.state)&&<button type="button" className="mykioo-billing-outline" disabled={busy} onClick={async()=>{if(await mykiooConfirm(tr('Cancel this unpaid invoice? This does not cancel the subscription request.','Annuler cette facture impayée ? Cela n’annule pas la demande d’abonnement.')))onAction({action:'cancel_invoice',invoice_id:invoice.id})}}>{tr('Cancel unpaid invoice','Annuler la facture impayée')}</button>}
   {localNotice&&<p role="status" className="mykioo-billing-muted">{localNotice}</p>}
  </article>;
 }
@@ -252,10 +261,10 @@ export function OwnerBilling({language='en',userId='',requests=[],members=[],onS
  const shownInvoices=invoices.filter(i=>invoiceFilter==='all'||
   invoiceFilter==='review'&&i.state==='payment_submitted'||
   invoiceFilter==='open'&&['awaiting_method','awaiting_instructions','awaiting_payment'].includes(i.state)||
-  invoiceFilter==='paid'&&i.state==='paid');
+  invoiceFilter==='paid'&&['paid','refunded'].includes(i.state));
  async function action(payload){
   setBusy(true);setError('');setNotice('');
-  try{await billingAction(payload);await reload();await onSaved?.();setNotice(tr('Billing change saved','Modification enregistrée'))}
+  try{const result=await billingAction(payload);await reload();await onSaved?.();setNotice(payload.action==='mark_refunded'?(result.request_closed?tr('Refund recorded. The wrong pending request was closed; create a new request with the correct duration and device count.','Remboursement enregistré. La mauvaise demande en attente a été fermée; créez une nouvelle demande avec la bonne durée et le bon nombre d’appareils.'):tr('Refund recorded in payment history.','Remboursement enregistré dans l’historique des paiements.')):tr('Billing change saved','Modification enregistrée'))}
   catch(err){setError(err.message||tr('Billing operation failed','Échec de l’opération de facturation'))}
   finally{setBusy(false)}
  }
