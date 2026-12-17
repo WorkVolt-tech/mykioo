@@ -169,7 +169,7 @@ Deno.serve(async (req)=>{
   const {data:invoice,error:invoiceError}=await db.from("mykioo_billing_invoices").select("*").eq("id",input.invoice_id).maybeSingle();
   if(invoiceError||!invoice)return reply({error:"Invoice not found"},404);
   if(!owner&&invoice.member_id!==user.id)return reply({error:"This invoice does not belong to your account"},403);
-  if(["cancelled","paid"].includes(invoice.state))return reply({error:"This invoice is already closed"},409);
+  if(["cancelled","paid","refunded"].includes(invoice.state)&&!(action==="mark_refunded"&&invoice.state==="paid"))return reply({error:"This invoice is already closed"},409);
   const {data:request,error:requestError}=await db.from("mykioo_subscription_requests")
     .select("status,service_activated_at").eq("id",invoice.request_id).maybeSingle();
   if(requestError||!request)return reply({error:"Linked subscription request not found"},404);
@@ -294,6 +294,34 @@ Deno.serve(async (req)=>{
     body_fr:"MYKIOO a vérifié votre paiement. L’activation ou le renouvellement est ensuite effectué séparément par le propriétaire."
    },{onConflict:"user_id,kind,source_id"});
    return reply({ok:true,invoice:data});
+  }
+  if(action==="mark_refunded"){
+   if(!owner||input.refund_confirmed!==true)return reply({error:"Owner confirmation is required to record a refund"},403);
+   if(invoice.state!=="paid")return reply({error:"Only a verified paid invoice can be marked refunded"},409);
+   const refund_reference=safe(input.refund_reference,160)||null;
+   const refund_note=safe(input.refund_note,500)||null;
+   const refunded_at=new Date().toISOString();
+   const {data,error}=await db.from("mykioo_billing_invoices").update({
+      state:"refunded",refunded_at,refunded_by:user.id,refund_reference,refund_note,updated_at:refunded_at
+    }).eq("id",invoice.id).eq("state","paid").select("*").single();
+   if(error)return reply({error:"Could not record the refund"},500);
+   let request_closed=false;
+   const {data:linked,error:linkedError}=await db.from("mykioo_subscription_requests")
+     .select("id,status,service_activated_at").eq("id",invoice.request_id).maybeSingle();
+   if(!linkedError&&linked&&["pending","in_review"].includes(linked.status)&&!linked.service_activated_at){
+     const {error:closeError}=await db.from("mykioo_subscription_requests").update({
+       status:"cancelled",cancelled_at:refunded_at,updated_at:refunded_at
+     }).eq("id",linked.id).in("status",["pending","in_review"]).is("service_activated_at",null);
+     request_closed=!closeError;
+   }
+   await audit("billing_refund_recorded",invoice,{method:invoice.method,currency:invoice.currency,amount_due:invoice.amount_due,refund_reference,request_closed});
+   await db.from("mykioo_notifications").upsert({
+     user_id:invoice.member_id,kind:"billing_refunded",source_id:invoice.id,destination:"payments",
+     title_en:"Refund recorded",title_fr:"Remboursement enregistré",
+     body_en:"MYKIOO recorded a refund for invoice #"+invoice.id.slice(0,8)+". If you need a different package, submit a new request with the correct duration and devices.",
+     body_fr:"MYKIOO a enregistré un remboursement pour la facture #"+invoice.id.slice(0,8)+". Pour un autre forfait, soumettez une nouvelle demande avec la bonne durée et le bon nombre d’appareils."
+   },{onConflict:"user_id,kind,source_id"});
+   return reply({ok:true,invoice:data,request_closed});
   }
   if(action==="reject_submission"){
    if(!owner||invoice.state!=="payment_submitted")return reply({error:"Only submitted payments can be returned for correction"},409);
