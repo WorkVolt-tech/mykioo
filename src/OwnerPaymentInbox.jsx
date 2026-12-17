@@ -39,7 +39,7 @@ export default function OwnerPaymentInbox({language='en',invoices=[],members=[],
  const reportedCount=reportedInvoices.length+reportedPackages.length;
  const reviewCount=reportedCount+openOrders.length;
  const unpaidInvoices=invoices.filter(i=>['awaiting_method','awaiting_instructions','awaiting_payment'].includes(i.state));
- const paidInvoices=invoices.filter(i=>['paid','refunded'].includes(i.state));
+ const paidInvoices=invoices.filter(i=>['paid','partially_refunded','refunded'].includes(i.state));
  const paidPackages=agentPackages.filter(p=>['active','exhausted'].includes(p.status));
  const settledOrders=agentOrders.filter(o=>['owner_review','completed','fulfilled','cancelled'].includes(o.status)&&Number(o.wholesale_price_cad)>0);
  const matches=(...parts)=>[...parts].map(v=>String(v??'')).join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
@@ -111,7 +111,7 @@ export default function OwnerPaymentInbox({language='en',invoices=[],members=[],
   <strong>{isInvoice?label(p.member_id):label(p.agent_user_id)}</strong>
   <span>{isInvoice?tr('Subscription invoice','Facture d’abonnement'):isPackage?tr('Agent package','Forfait agent'):tr('Agent order','Commande agent')}</span>
   <strong>{currency(isInvoice?(p.amount_due??p.amount_cad):isPackage?(p.payment_amount??p.fee_cad):p.wholesale_price_cad,isInvoice?(p.currency||'CAD'):isPackage?(p.payment_currency||'CAD'):'CAD')}</strong>
-  <span>{time((isInvoice&&p.state==='refunded'?p.refunded_at:null)||p.paid_at||p.payment_verified_at||p.updated_at,fr)} · {isInvoice&&p.state==='refunded'?tr('REFUNDED','REMBOURSÉ'):(p.state||p.status)}</span>{isInvoice&&p.state==='refunded'&&p.refund_reference&&<small>{tr('Refund ref.','Réf. remboursement')}: {p.refund_reference}</small>}</div>};
+  <span>{time((isInvoice&&p.state==='refunded'?p.refunded_at:null)||p.paid_at||p.payment_verified_at||p.updated_at,fr)} · {isInvoice&&p.state==='refunded'?tr('REFUNDED','REMBOURSÉ'):isInvoice&&p.state==='partially_refunded'?tr('PARTIAL REFUND','REMBOURSEMENT PARTIEL'):(p.state||p.status)}</span>{isInvoice&&p.state==='refunded'&&p.refund_reference&&<small>{tr('Refund ref.','Réf. remboursement')}: {p.refund_reference}</small>}</div>};
  return <section className="mykioo-payment-inbox" aria-label={tr('Owner payment inbox','Boîte de réception des paiements')}>
   <header className="mykioo-payment-inbox-heading"><div><span className="mykioo-payment-inbox-eyebrow"><Wallet size={17}/>{tr('ONE PLACE FOR PAYMENTS','TOUS LES PAIEMENTS AU MÊME ENDROIT')}</span>
     <h2>{tr('Payment Inbox','Boîte de réception des paiements')}</h2>
