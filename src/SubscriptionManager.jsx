@@ -23,9 +23,9 @@ export default function SubscriptionManager({members=[],subscriptions=[],request
  useEffect(()=>{
   let active=true;
   const refresh=async()=>{
-   const {data,error}=await supabase.from('mykioo_billing_invoices').select('request_id,state').in('state',['paid','refunded']).limit(500);
+   const {data,error}=await supabase.from('mykioo_billing_invoices').select('request_id,state').in('state',['paid','partially_refunded','refunded']).limit(500);
    if(active&&!error){
-    setPaidRequests(new Set((data||[]).filter(i=>i.state==='paid').map(i=>i.request_id)));
+    setPaidRequests(new Set((data||[]).filter(i=>['paid','partially_refunded'].includes(i.state)).map(i=>i.request_id)));
     setRefundedRequests(new Set((data||[]).filter(i=>i.state==='refunded').map(i=>i.request_id)));
    }
   };
