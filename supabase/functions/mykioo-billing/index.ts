@@ -169,7 +169,7 @@ Deno.serve(async (req)=>{
   const {data:invoice,error:invoiceError}=await db.from("mykioo_billing_invoices").select("*").eq("id",input.invoice_id).maybeSingle();
   if(invoiceError||!invoice)return reply({error:"Invoice not found"},404);
   if(!owner&&invoice.member_id!==user.id)return reply({error:"This invoice does not belong to your account"},403);
-  if(["cancelled","paid","refunded"].includes(invoice.state)&&!(action==="mark_refunded"&&invoice.state==="paid"))return reply({error:"This invoice is already closed"},409);
+  if(["cancelled","paid","partially_refunded","refunded"].includes(invoice.state)&&!(action==="mark_refunded"&&["paid","partially_refunded","refunded"].includes(invoice.state)))return reply({error:"This invoice is already closed"},409);
   const {data:request,error:requestError}=await db.from("mykioo_subscription_requests")
     .select("status,service_activated_at").eq("id",invoice.request_id).maybeSingle();
   if(requestError||!request)return reply({error:"Linked subscription request not found"},404);
@@ -297,31 +297,46 @@ Deno.serve(async (req)=>{
   }
   if(action==="mark_refunded"){
    if(!owner||input.refund_confirmed!==true)return reply({error:"Owner confirmation is required to record a refund"},403);
-   if(invoice.state!=="paid")return reply({error:"Only a verified paid invoice can be marked refunded"},409);
+   if(!["paid","partially_refunded","refunded"].includes(invoice.state))return reply({error:"Only a verified paid invoice can be adjusted for a refund"},409);
+   const original=Number(invoice.amount_due??(invoice.currency==="USD"?invoice.amount_usd:invoice.amount_cad));
+   const refund_amount=Number(input.refund_amount);
+   if(!Number.isFinite(original)||original<=0)return reply({error:"Original paid amount is unavailable"},409);
+   if(!Number.isFinite(refund_amount)||refund_amount<=0||refund_amount>original)return reply({error:"Refund amount must be greater than 0 and no more than the amount paid"},400);
+   const rounded=Number(refund_amount.toFixed(["BTC"].includes(invoice.currency)?8:2));
+   const remaining=Number((original-rounded).toFixed(["BTC"].includes(invoice.currency)?8:2));
+   const full=remaining<=0;
    const refund_reference=safe(input.refund_reference,160)||null;
    const refund_note=safe(input.refund_note,500)||null;
    const refunded_at=new Date().toISOString();
+   const nextState=full?"refunded":"partially_refunded";
    const {data,error}=await db.from("mykioo_billing_invoices").update({
-      state:"refunded",refunded_at,refunded_by:user.id,refund_reference,refund_note,updated_at:refunded_at
-    }).eq("id",invoice.id).eq("state","paid").select("*").single();
+      state:nextState,refund_amount:rounded,refunded_at,refunded_by:user.id,refund_reference,refund_note,updated_at:refunded_at
+    }).eq("id",invoice.id).in("state",["paid","partially_refunded","refunded"]).select("*").single();
    if(error)return reply({error:"Could not record the refund"},500);
-   let request_closed=false;
+   let request_closed=false,request_reopened=false;
    const {data:linked,error:linkedError}=await db.from("mykioo_subscription_requests")
      .select("id,status,service_activated_at").eq("id",invoice.request_id).maybeSingle();
-   if(!linkedError&&linked&&["pending","in_review"].includes(linked.status)&&!linked.service_activated_at){
-     const {error:closeError}=await db.from("mykioo_subscription_requests").update({
-       status:"cancelled",cancelled_at:refunded_at,updated_at:refunded_at
-     }).eq("id",linked.id).in("status",["pending","in_review"]).is("service_activated_at",null);
-     request_closed=!closeError;
+   if(!linkedError&&linked&&!linked.service_activated_at){
+     if(full&&["pending","in_review"].includes(linked.status)){
+       const {error:closeError}=await db.from("mykioo_subscription_requests").update({
+         status:"cancelled",cancelled_at:refunded_at,updated_at:refunded_at
+       }).eq("id",linked.id).in("status",["pending","in_review"]).is("service_activated_at",null);
+       request_closed=!closeError;
+     }else if(!full&&linked.status==="cancelled"){
+       const {error:reopenError}=await db.from("mykioo_subscription_requests").update({
+         status:"in_review",cancelled_at:null,updated_at:refunded_at
+       }).eq("id",linked.id).eq("status","cancelled").is("service_activated_at",null);
+       request_reopened=!reopenError;
+     }
    }
-   await audit("billing_refund_recorded",invoice,{method:invoice.method,currency:invoice.currency,amount_due:invoice.amount_due,refund_reference,request_closed});
+   await audit("billing_refund_recorded",invoice,{method:invoice.method,currency:invoice.currency,original_paid:original,refund_amount:rounded,adjusted_paid:remaining,refund_reference,request_closed,request_reopened});
    await db.from("mykioo_notifications").upsert({
      user_id:invoice.member_id,kind:"billing_refunded",source_id:invoice.id,destination:"payments",
-     title_en:"Refund recorded",title_fr:"Remboursement enregistré",
-     body_en:"MYKIOO recorded a refund for invoice #"+invoice.id.slice(0,8)+". If you need a different package, submit a new request with the correct duration and devices.",
-     body_fr:"MYKIOO a enregistré un remboursement pour la facture #"+invoice.id.slice(0,8)+". Pour un autre forfait, soumettez une nouvelle demande avec la bonne durée et le bon nombre d’appareils."
+     title_en:full?"Refund recorded":"Partial refund recorded",title_fr:full?"Remboursement enregistré":"Remboursement partiel enregistré",
+     body_en:"MYKIOO recorded a "+(full?"full":"partial")+" refund of "+rounded+" "+(invoice.currency||"")+" for invoice #"+invoice.id.slice(0,8)+". Adjusted paid total: "+remaining+" "+(invoice.currency||"")+".",
+     body_fr:"MYKIOO a enregistré un remboursement "+(full?"complet":"partiel")+" de "+rounded+" "+(invoice.currency||"")+" pour la facture #"+invoice.id.slice(0,8)+". Total payé ajusté : "+remaining+" "+(invoice.currency||"")+"."
    },{onConflict:"user_id,kind,source_id"});
-   return reply({ok:true,invoice:data,request_closed});
+   return reply({ok:true,invoice:data,request_closed,request_reopened,adjusted_paid:remaining});
   }
   if(action==="reject_submission"){
    if(!owner||invoice.state!=="payment_submitted")return reply({error:"Only submitted payments can be returned for correction"},409);
