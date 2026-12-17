@@ -173,7 +173,7 @@ Deno.serve(async (req)=>{
   const {data:request,error:requestError}=await db.from("mykioo_subscription_requests")
     .select("status,service_activated_at").eq("id",invoice.request_id).maybeSingle();
   if(requestError||!request)return reply({error:"Linked subscription request not found"},404);
-  if(["cancelled","declined"].includes(request.status))return reply({error:"This subscription request is no longer eligible for payment"},409);
+  if(["cancelled","declined"].includes(request.status)&&action!=="mark_refunded")return reply({error:"This subscription request is no longer eligible for payment"},409);
   if(action==="select_method"){
    if(invoice.state==="payment_submitted")return reply({error:"Payment already submitted. Contact the owner."},409);
    if(!["awaiting_method","awaiting_instructions","awaiting_payment"].includes(invoice.state))return reply({error:"Invoice cannot be changed"},409);
